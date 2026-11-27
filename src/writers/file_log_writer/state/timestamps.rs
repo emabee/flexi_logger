@@ -24,6 +24,7 @@ fn ts_infix_from_path(path: &Path, file_spec: &FileSpec) -> String {
 pub(crate) fn timestamp_from_ts_infix(
     infix: &str,
     fmt: &InfixFormat,
+    use_utc: bool,
 ) -> Result<ZonedDateTime, String> {
     let mut bdt = BrokenDownTime::parse(fmt.format(), infix)
         .map_err(|e| format!("Parsing infix failed: {e:?}"))?;
@@ -35,8 +36,12 @@ pub(crate) fn timestamp_from_ts_infix(
         .to_datetime()
         .map_err(|e| format!("Evaluating infix failed: {e:?}"))?;
 
-    TimeZone::system()
-        .to_zoned_datetime(dt)
+    let tz = if use_utc {
+        TimeZone::UTC
+    } else {
+        TimeZone::system()
+    };
+    tz.to_zoned_datetime(dt)
         .map_err(|e| format!("Can't determine local time from infix: {e:?}"))
 }
 
@@ -92,7 +97,7 @@ pub(super) fn latest_timestamp_file(
             // retrieve the infix
             .map(|path| ts_infix_from_path(&path, &config.file_spec))
             // parse infix as date, ignore all infixes where this fails
-            .filter_map(|infix| timestamp_from_ts_infix(&infix, fmt).ok())
+            .filter_map(|infix| timestamp_from_ts_infix(&infix, fmt, config.use_utc).ok())
             // take the newest of these dates
             .reduce(|acc, e| if acc > e { acc } else { e })
             // if nothing is found, take ZonedDateTime::now()
@@ -156,7 +161,9 @@ mod test {
             // retrieve the infix
             .map(|path| super::ts_infix_from_path(path, &file_spec))
             // parse infix as date, ignore all files where this fails,
-            .filter_map(|infix| super::timestamp_from_ts_infix(&infix, &InfixFormat::Std).ok())
+            .filter_map(|infix| {
+                super::timestamp_from_ts_infix(&infix, &InfixFormat::Std, false).ok()
+            })
             // take the newest of these dates
             .reduce(|acc, e| if acc > e { acc } else { e })
             // if nothing is found, take ZonedDateTime::now()
