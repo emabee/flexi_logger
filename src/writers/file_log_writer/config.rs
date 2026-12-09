@@ -39,7 +39,7 @@ impl FileLogWriterConfig {
 
     /// Returns `true` if UTC is enforced.
     #[must_use]
-    #[deprecated = "use use_utc::utc_demanded() instead"]
+    #[deprecated(note = "use use_utc::utc_demanded() instead", since = "0.32.1")]
     pub fn use_utc(&self) -> bool {
         crate::use_utc::utc_demanded()
     }

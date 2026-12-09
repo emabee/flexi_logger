@@ -31,7 +31,10 @@ impl<'a> DeferredNow {
     /// Retrieve the UTC timestamp.
     ///
     /// Requires mutability because the first caller will generate the timestamp.
-    #[deprecated = "method will be removed with an upcoming version"]
+    #[deprecated(
+        note = "method will be removed with an upcoming version",
+        since = "0.32.1"
+    )]
     pub fn now_utc_owned(&mut self) -> ZonedDateTime {
         self.now().with_time_zone(jiff::tz::TimeZone::UTC)
     }
@@ -97,7 +100,7 @@ impl<'a> DeferredNow {
     ///
     /// Panics if called too late, i.e., if [`DeferredNow::now`](crate::DeferredNow::now) was already called before on
     /// any instance of `DeferredNow`.
-    #[deprecated(note = "Call flexi_logger::use_utc() directly")]
+    #[deprecated(note = "Call flexi_logger::use_utc() directly", since = "0.32.1")]
     pub fn force_utc() {
         crate::use_utc();
     }
