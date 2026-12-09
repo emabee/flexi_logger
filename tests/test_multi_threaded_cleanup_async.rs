@@ -33,7 +33,8 @@ mod d {
         let end = {
             let logger = Logger::try_with_str("debug")
                 .unwrap()
-                .log_to_file(FileSpec::default().directory(&directory));
+                .log_to_file(FileSpec::default().directory(&directory))
+                .use_utc();
 
             #[cfg(not(feature = "async"))]
             let logger = logger.write_mode(WriteMode::BufferAndFlush);

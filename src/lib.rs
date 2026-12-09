@@ -53,6 +53,7 @@ mod threads;
 #[cfg(feature = "trc")]
 #[cfg_attr(docsrs, doc(cfg(feature = "trc")))]
 pub mod trc;
+mod use_utc;
 mod write_mode;
 
 pub mod code_examples;
@@ -74,6 +75,7 @@ pub use crate::{
     logger::{Duplicate, ErrorChannel, Logger},
     logger_handle::{LogfileSelector, LoggerHandle},
     parameters::{Age, Cleanup, Criterion, FileSpec, Naming},
+    use_utc::use_utc,
     write_mode::{WriteMode, DEFAULT_BUFFER_CAPACITY, DEFAULT_FLUSH_INTERVAL},
 };
 #[cfg(feature = "buffer_writer")]

@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.32.1] - 2026-11-18
+
+Straighten out the implementation of the option of using UTC rather than the system's timezone.
+
+There is now a single place in the whole crate where the option is configured.
+
+This change was triggered by [PR208](https://github.com/emabee/flexi_logger/pull/208),
+kudos to [youdie006](https://github.com/youdie006).
+
 ## [0.32.0] - 2026-11-18
 
 Switch from `chrono`, which was recently marked as unmaintained, to `jiff`

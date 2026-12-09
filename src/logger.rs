@@ -8,6 +8,7 @@ use crate::{
     formats::default_format,
     primary_writer::PrimaryWriter,
     threads::start_flusher_thread,
+    use_utc,
     util::{set_error_channel, set_panic_on_error_channel_error},
     writers::{FileLogWriter, FileLogWriterBuilder, LogWriter},
     Cleanup, Criterion, DeferredNow, FileSpec, FlexiLoggerError, FormatFunction, LogSpecification,
@@ -15,6 +16,8 @@ use crate::{
 };
 use crate::{formats::AdaptiveFormat, ZERO_DURATION};
 use log::LevelFilter;
+#[cfg(feature = "specfile")]
+use notify_debouncer_mini::DebouncedEventBatch;
 #[cfg(feature = "specfile")]
 use std::sync::Mutex;
 use std::{
@@ -68,7 +71,6 @@ pub struct Logger {
     other_writers: HashMap<String, Box<dyn LogWriter>>,
     filter: Option<Box<dyn LogLineFilter + Send + Sync>>,
     error_channel: ErrorChannel,
-    use_utc: bool,
     panic_on_error_channel_error: bool,
 }
 
@@ -171,7 +173,6 @@ impl Logger {
             other_writers: HashMap::<String, Box<dyn LogWriter>>::new(),
             filter: None,
             error_channel: ErrorChannel::default(),
-            use_utc: false,
             panic_on_error_channel_error: true,
         }
     }
@@ -501,8 +502,8 @@ impl Logger {
 
     /// Makes the logger use UTC timestamps rather than local timestamps.
     #[must_use]
-    pub fn use_utc(mut self) -> Self {
-        self.use_utc = true;
+    pub fn use_utc(self) -> Self {
+        use_utc::use_utc();
         self
     }
 
@@ -706,10 +707,7 @@ impl Logger {
     /// # Errors
     ///
     /// Several variants of [`FlexiLoggerError`] can occur.
-    pub fn build(mut self) -> Result<(Box<dyn log::Log>, LoggerHandle), FlexiLoggerError> {
-        if self.use_utc {
-            self.flwb = self.flwb.use_utc();
-        }
+    pub fn build(self) -> Result<(Box<dyn log::Log>, LoggerHandle), FlexiLoggerError> {
         set_panic_on_error_channel_error(self.panic_on_error_channel_error);
 
         #[cfg(feature = "colors")]
@@ -769,10 +767,6 @@ impl Logger {
         let a_l_spec = Arc::new(RwLock::new(self.spec));
         set_error_channel(self.error_channel);
 
-        // initialize the lazy_statics in DeferredNow before threads are spawned
-        if self.use_utc {
-            DeferredNow::force_utc();
-        }
         let mut now = DeferredNow::new();
         now.now();
 
@@ -910,7 +904,7 @@ pub(crate) fn create_specfile_watcher<S: LogSpecSubscriber>(
     let mut debouncer = new_debouncer(
         std::time::Duration::from_secs(1),
         move |res: DebounceEventResult| match res {
-            Ok(events) => events.iter().for_each(|e| {
+            Ok(DebouncedEventBatch::Events(events)) => events.iter().for_each(|e| {
                 if e.path.canonicalize().is_ok_and(|x| x == specfile) {
                     log_spec_string_from_file(&specfile)
                         .map_err(FlexiLoggerError::SpecfileIo)
@@ -927,6 +921,24 @@ pub(crate) fn create_specfile_watcher<S: LogSpecSubscriber>(
                         .ok();
                 }
             }),
+
+            Ok(DebouncedEventBatch::Rescan) => {
+                // Events were missed -> refresh
+                log_spec_string_from_file(&specfile)
+                    .map_err(FlexiLoggerError::SpecfileIo)
+                    .and_then(LogSpecification::from_toml)
+                    .and_then(|spec| subscriber.set_new_spec(spec))
+                    .map_err(|e| {
+                        eprint_err(
+                            ErrorCode::LogSpecFile,
+                            "continuing with previous log specification, because \
+                                            rereading the log specification file failed",
+                            &e,
+                        );
+                    })
+                    .ok();
+            }
+            Ok(_) => {}
             Err(e) => eprint_err(
                 ErrorCode::LogSpecFile,
                 "error while watching the specfile",

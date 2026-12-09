@@ -23,7 +23,6 @@ fn test_force_utc_4() {
         .unwrap_or_else(|e| panic!("Logger initialization failed with {e}"));
 
     info!("must be printed");
-    let now = ZonedDateTime::now();
 
     // parse timestamp from written file
     path.push("test.log");
@@ -33,6 +32,8 @@ fn test_force_utc_4() {
         s[12..27].parse::<Time>().unwrap(),
     );
 
+    // TODO Revise the time intervals
+    let now = ZonedDateTime::now(/*OK*/);
     if now.offset().seconds().abs() > 100 {
         // local TZ is different from UTC -> verify that UTC was written to the file
         let now_local = now.datetime();

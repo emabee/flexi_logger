@@ -1,7 +1,6 @@
 #![allow(clippy::module_name_repetitions)]
 mod builder;
 mod config;
-mod infix_filter;
 mod rotation_config;
 mod state;
 mod state_handle;
@@ -9,7 +8,7 @@ mod threads;
 
 pub use self::builder::{ArcFileLogWriter, FileLogWriterBuilder, FileLogWriterHandle};
 pub use self::config::FileLogWriterConfig;
-pub(crate) use infix_filter::InfixFilter;
+pub(crate) use state::{filter_files, InfixFilter};
 
 use self::{rotation_config::RotationConfig, state::State, state_handle::StateHandle};
 use crate::{
@@ -206,10 +205,9 @@ mod test {
     #[cfg(feature = "async")]
     use crate::ZERO_DURATION;
     use crate::{
-        test_utils, writers::LogWriter, Cleanup, Criterion, DeferredNow, FileSpec, Naming,
-        WriteMode,
+        test_utils, use_utc::now, writers::LogWriter, Cleanup, Criterion, DeferredNow, FileSpec,
+        Naming, WriteMode,
     };
-    use jiff::ZonedDateTime;
     use std::ops::Add;
     use std::path::{Path, PathBuf};
     use std::time::Duration;
@@ -230,102 +228,96 @@ mod test {
     #[test]
     fn test_rotate_no_append_numbers() {
         // we use timestamp as discriminant to allow repeated runs
-        let ts = String::from("false-numbers-")
-            + &ZonedDateTime::now()
-                .strftime(FMT_DASHES_U_DASHES)
-                .to_string();
+        let discr =
+            String::from("false-numbers-") + &now().strftime(FMT_DASHES_U_DASHES).to_string();
         let naming = Naming::Numbers;
 
         // ensure we start with -/-/-
-        assert!(not_exists("00000", &ts));
-        assert!(not_exists("00001", &ts));
-        assert!(not_exists("CURRENT", &ts));
+        assert!(not_exists("00000", &discr));
+        assert!(not_exists("00001", &discr));
+        assert!(not_exists("CURRENT", &discr));
 
         // ensure this produces -/-/ONE
-        write_loglines(false, naming, &ts, &[ONE]);
-        assert!(not_exists("00000", &ts));
-        assert!(not_exists("00001", &ts));
-        assert!(contains("CURRENT", &ts, ONE));
+        write_loglines(false, naming, &discr, &[ONE]);
+        assert!(not_exists("00000", &discr));
+        assert!(not_exists("00001", &discr));
+        assert!(contains("CURRENT", &discr, ONE));
 
         // ensure this produces ONE/-/TWO
-        write_loglines(false, naming, &ts, &[TWO]);
-        assert!(contains("00000", &ts, ONE));
-        assert!(not_exists("00001", &ts));
-        assert!(contains("CURRENT", &ts, TWO));
+        write_loglines(false, naming, &discr, &[TWO]);
+        assert!(contains("00000", &discr, ONE));
+        assert!(not_exists("00001", &discr));
+        assert!(contains("CURRENT", &discr, TWO));
 
         // ensure this also produces ONE/-/TWO
-        remove("CURRENT", &ts);
-        assert!(not_exists("CURRENT", &ts));
-        write_loglines(false, naming, &ts, &[TWO]);
-        assert!(contains("00000", &ts, ONE));
-        assert!(not_exists("00001", &ts));
-        assert!(contains("CURRENT", &ts, TWO));
+        remove("CURRENT", &discr);
+        assert!(not_exists("CURRENT", &discr));
+        write_loglines(false, naming, &discr, &[TWO]);
+        assert!(contains("00000", &discr, ONE));
+        assert!(not_exists("00001", &discr));
+        assert!(contains("CURRENT", &discr, TWO));
 
         // ensure this produces ONE/TWO/THREE
-        write_loglines(false, naming, &ts, &[THREE]);
-        assert!(contains("00000", &ts, ONE));
-        assert!(contains("00001", &ts, TWO));
-        assert!(contains("CURRENT", &ts, THREE));
+        write_loglines(false, naming, &discr, &[THREE]);
+        assert!(contains("00000", &discr, ONE));
+        assert!(contains("00001", &discr, TWO));
+        assert!(contains("CURRENT", &discr, THREE));
     }
 
     #[test]
     fn test_rotate_with_append_numbers() {
         // we use timestamp as discriminant to allow repeated runs
-        let ts = String::from("true-numbers-")
-            + &ZonedDateTime::now()
-                .strftime(FMT_DASHES_U_DASHES)
-                .to_string();
+        let discr =
+            String::from("true-numbers-") + &now().strftime(FMT_DASHES_U_DASHES).to_string();
         let naming = Naming::Numbers;
 
         // ensure we start with -/-/-
-        assert!(not_exists("00000", &ts));
-        assert!(not_exists("00001", &ts));
-        assert!(not_exists("CURRENT", &ts));
+        assert!(not_exists("00000", &discr));
+        assert!(not_exists("00001", &discr));
+        assert!(not_exists("CURRENT", &discr));
 
         // ensure this produces 12/-/3
-        write_loglines(true, naming, &ts, &[ONE, TWO, THREE]);
-        assert!(contains("00000", &ts, ONE));
-        assert!(contains("00000", &ts, TWO));
-        assert!(not_exists("00001", &ts));
-        assert!(contains("CURRENT", &ts, THREE));
+        write_loglines(true, naming, &discr, &[ONE, TWO, THREE]);
+        assert!(contains("00000", &discr, ONE));
+        assert!(contains("00000", &discr, TWO));
+        assert!(not_exists("00001", &discr));
+        assert!(contains("CURRENT", &discr, THREE));
 
         // ensure this produces 12/34/56
-        write_loglines(true, naming, &ts, &[FOUR, FIVE, SIX]);
-        assert!(contains("00000", &ts, ONE));
-        assert!(contains("00000", &ts, TWO));
-        assert!(contains("00001", &ts, THREE));
-        assert!(contains("00001", &ts, FOUR));
-        assert!(contains("CURRENT", &ts, FIVE));
-        assert!(contains("CURRENT", &ts, SIX));
+        write_loglines(true, naming, &discr, &[FOUR, FIVE, SIX]);
+        assert!(contains("00000", &discr, ONE));
+        assert!(contains("00000", &discr, TWO));
+        assert!(contains("00001", &discr, THREE));
+        assert!(contains("00001", &discr, FOUR));
+        assert!(contains("CURRENT", &discr, FIVE));
+        assert!(contains("CURRENT", &discr, SIX));
 
         // ensure this also produces 12/34/56
-        remove("CURRENT", &ts);
-        remove("00001", &ts);
-        assert!(not_exists("CURRENT", &ts));
-        write_loglines(true, naming, &ts, &[THREE, FOUR, FIVE, SIX]);
-        assert!(contains("00000", &ts, ONE));
-        assert!(contains("00000", &ts, TWO));
-        assert!(contains("00001", &ts, THREE));
-        assert!(contains("00001", &ts, FOUR));
-        assert!(contains("CURRENT", &ts, FIVE));
-        assert!(contains("CURRENT", &ts, SIX));
+        remove("CURRENT", &discr);
+        remove("00001", &discr);
+        assert!(not_exists("CURRENT", &discr));
+        write_loglines(true, naming, &discr, &[THREE, FOUR, FIVE, SIX]);
+        assert!(contains("00000", &discr, ONE));
+        assert!(contains("00000", &discr, TWO));
+        assert!(contains("00001", &discr, THREE));
+        assert!(contains("00001", &discr, FOUR));
+        assert!(contains("CURRENT", &discr, FIVE));
+        assert!(contains("CURRENT", &discr, SIX));
 
         // ensure this produces 12/34/56/78/9
-        write_loglines(true, naming, &ts, &[SEVEN, EIGHT, NINE]);
-        assert!(contains("00002", &ts, FIVE));
-        assert!(contains("00002", &ts, SIX));
-        assert!(contains("00003", &ts, SEVEN));
-        assert!(contains("00003", &ts, EIGHT));
-        assert!(contains("CURRENT", &ts, NINE));
+        write_loglines(true, naming, &discr, &[SEVEN, EIGHT, NINE]);
+        assert!(contains("00002", &discr, FIVE));
+        assert!(contains("00002", &discr, SIX));
+        assert!(contains("00003", &discr, SEVEN));
+        assert!(contains("00003", &discr, EIGHT));
+        assert!(contains("CURRENT", &discr, NINE));
     }
 
     #[test]
     fn test_rotate_no_append_timestamps() {
         // we use timestamp as discriminant to allow repeated runs
-        let ts_discr = String::from("false-timestamps-")
-            + &ZonedDateTime::now()
-                .strftime(FMT_DASHES_U_DASHES)
-                .to_string();
+        let discr =
+            String::from("false-timestamps-") + &now().strftime(FMT_DASHES_U_DASHES).to_string();
 
         let basename = String::from(DIRECTORY).add("/").add(
             &Path::new(&std::env::args().next().unwrap())
@@ -334,38 +326,33 @@ mod test {
         );
         let naming = Naming::Timestamps;
 
-        println!("{} ensure we start with -/-/-", ZonedDateTime::now());
-        assert_eq!(list_rotated_files(&basename, &ts_discr).len(), 0);
-        assert!(not_exists("CURRENT", &ts_discr));
+        println!("{} ensure we start with -/-/-", now());
+        assert_eq!(list_rotated_files(&basename, &discr).len(), 0);
+        assert!(not_exists("CURRENT", &discr));
 
-        println!("{} ensure this produces -/-/ONE", ZonedDateTime::now());
-        write_loglines(false, naming, &ts_discr, &[ONE]);
-        assert_eq!(list_rotated_files(&basename, &ts_discr).len(), 0);
-        assert!(contains("CURRENT", &ts_discr, ONE));
-
-        std::thread::sleep(Duration::from_secs(2));
-        println!("{} ensure this produces ONE/-/TWO", ZonedDateTime::now());
-        write_loglines(false, naming, &ts_discr, &[TWO]);
-        assert_eq!(list_rotated_files(&basename, &ts_discr).len(), 1);
-        assert!(contains("CURRENT", &ts_discr, TWO));
+        println!("{} ensure this produces -/-/ONE", now());
+        write_loglines(false, naming, &discr, &[ONE]);
+        assert_eq!(list_rotated_files(&basename, &discr).len(), 0);
+        assert!(contains("CURRENT", &discr, ONE));
 
         std::thread::sleep(Duration::from_secs(2));
-        println!(
-            "{} ensure this produces ONE/TWO/THREE",
-            ZonedDateTime::now()
-        );
-        write_loglines(false, naming, &ts_discr, &[THREE]);
-        assert_eq!(list_rotated_files(&basename, &ts_discr).len(), 2);
-        assert!(contains("CURRENT", &ts_discr, THREE));
+        println!("{} ensure this produces ONE/-/TWO", now());
+        write_loglines(false, naming, &discr, &[TWO]);
+        assert_eq!(list_rotated_files(&basename, &discr).len(), 1);
+        assert!(contains("CURRENT", &discr, TWO));
+
+        std::thread::sleep(Duration::from_secs(2));
+        println!("{} ensure this produces ONE/TWO/THREE", now());
+        write_loglines(false, naming, &discr, &[THREE]);
+        assert_eq!(list_rotated_files(&basename, &discr).len(), 2);
+        assert!(contains("CURRENT", &discr, THREE));
     }
 
     #[test]
     fn test_rotate_with_append_timestamps() {
         // we use timestamp as discriminant to allow repeated runs
-        let ts = String::from("true-timestamps-")
-            + &ZonedDateTime::now()
-                .strftime(FMT_DASHES_U_DASHES)
-                .to_string();
+        let discr =
+            String::from("true-timestamps-") + &now().strftime(FMT_DASHES_U_DASHES).to_string();
 
         let basename = String::from(DIRECTORY).add("/").add(
             &Path::new(&std::env::args().next().unwrap())
@@ -375,36 +362,42 @@ mod test {
         let naming = Naming::Timestamps;
 
         // ensure we start with -/-/-
-        assert_eq!(list_rotated_files(&basename, &ts).len(), 0);
-        assert!(not_exists("CURRENT", &ts));
+        assert_eq!(list_rotated_files(&basename, &discr).len(), 0);
+        assert!(not_exists("CURRENT", &discr));
 
         // ensure this produces 12/-/3
-        write_loglines(true, naming, &ts, &[ONE, TWO, THREE]);
-        assert_eq!(list_rotated_files(&basename, &ts).len(), 1);
-        assert!(contains("CURRENT", &ts, THREE));
+        write_loglines(true, naming, &discr, &[ONE, TWO, THREE]);
+        assert_eq!(list_rotated_files(&basename, &discr).len(), 1);
+        assert!(contains("CURRENT", &discr, THREE));
 
         // ensure this produces 12/34/56
-        write_loglines(true, naming, &ts, &[FOUR, FIVE, SIX]);
-        assert!(contains("CURRENT", &ts, FIVE));
-        assert!(contains("CURRENT", &ts, SIX));
-        assert_eq!(list_rotated_files(&basename, &ts).len(), 2);
+        write_loglines(true, naming, &discr, &[FOUR, FIVE, SIX]);
+        assert!(contains("CURRENT", &discr, FIVE));
+        assert!(contains("CURRENT", &discr, SIX));
+        assert_eq!(list_rotated_files(&basename, &discr).len(), 2);
 
         // ensure this produces 12/34/56/78/9
-        write_loglines(true, naming, &ts, &[SEVEN, EIGHT, NINE]);
-        assert_eq!(list_rotated_files(&basename, &ts).len(), 4);
-        assert!(contains("CURRENT", &ts, NINE));
+        write_loglines(true, naming, &discr, &[SEVEN, EIGHT, NINE]);
+        assert_eq!(list_rotated_files(&basename, &discr).len(), 4);
+        assert!(contains("CURRENT", &discr, NINE));
     }
 
+    // issue 38: When a FileLogWriterState is created, it sometimes rotate_output_file_to_date
+    // but does not call remove_or_zip_too_old_logfiles. The latter is only called when an existing
+    // _rCURRENT overflows. Therefore when a downstream program is run repeatedly,
+    // but doesn't generate enough log messages to trigger mount_next_linewriter_if_necessary
+    // in a single run, old rCURRENT messages can accumulate indefinitely in the log directory.
     #[test]
     fn issue_38() {
         const NUMBER_OF_FILES: usize = 5;
         const NUMBER_OF_PSEUDO_PROCESSES: usize = 11;
         const ISSUE_38: &str = "issue_38";
+        let directory = test_utils::child_in_dir(ISSUE_38);
 
         for _ in 0..NUMBER_OF_PSEUDO_PROCESSES {
             let flwb = crate::writers::file_log_writer::FileLogWriter::builder(
                 FileSpec::default()
-                    .directory(test_utils::child_in_dir(ISSUE_38))
+                    .directory(directory.clone())
                     .discriminant(ISSUE_38),
             )
             .rotate(
@@ -445,7 +438,7 @@ mod test {
         std::thread::sleep(Duration::from_millis(50));
 
         let fn_pattern = String::with_capacity(180)
-            .add(&test_utils::child_in_dir(ISSUE_38).display().to_string())
+            .add(&directory.display().to_string())
             .add("/")
             .add(
                 &Path::new(&std::env::args().next().unwrap())

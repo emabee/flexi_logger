@@ -1,8 +1,8 @@
-use flexi_logger::{DeferredNow, Logger};
+use flexi_logger::{use_utc, Logger};
 use log::*;
 
 #[test]
-#[should_panic(expected = "offset is already initialized not to enforce UTC")]
+#[should_panic(expected = "timezone handling is already initialized not to enforce UTC")]
 fn test_force_utc_1_panic() {
     let _ = Logger::try_with_str("info")
         .unwrap()
@@ -10,6 +10,6 @@ fn test_force_utc_1_panic() {
         .start()
         .unwrap_or_else(|e| panic!("Logger initialization failed with {e}"));
     info!("MUST BE REACHED");
-    DeferredNow::force_utc();
+    use_utc();
     panic!("MUST NOT BE REACHED");
 }

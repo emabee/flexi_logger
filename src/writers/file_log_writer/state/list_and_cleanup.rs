@@ -1,4 +1,4 @@
-use super::InfixFilter;
+use super::{filter_files, InfixFilter};
 #[cfg(feature = "affinity")]
 use crate::threads::bind_to_core;
 use crate::{Cleanup, FileSpec, LogfileSelector};
@@ -31,26 +31,34 @@ pub(super) fn existing_log_files(
     let related_files = file_spec.read_dir_related_files();
     if use_rotation {
         if selector.with_plain_files {
-            result.append(&mut file_spec.filter_files(
+            result.append(&mut filter_files(
                 &related_files,
+                &file_spec.fixed_name_part(),
                 infix_filter,
                 file_spec.get_suffix().as_deref(),
             ));
         }
         if selector.with_compressed_files {
-            result.append(&mut file_spec.filter_files(&related_files, infix_filter, Some("gz")));
+            result.append(&mut filter_files(
+                &related_files,
+                &file_spec.fixed_name_part(),
+                infix_filter,
+                Some("gz"),
+            ));
         }
         if selector.with_r_current {
-            result.append(&mut file_spec.filter_files(
+            result.append(&mut filter_files(
                 &related_files,
-                &InfixFilter::Equls(super::CURRENT_INFIX.to_string()),
+                &file_spec.fixed_name_part(),
+                &InfixFilter::Equals(super::CURRENT_INFIX.to_string()),
                 file_spec.get_suffix().as_deref(),
             ));
         }
         if let Some(ref custom_current) = selector.with_configured_current {
-            result.append(&mut file_spec.filter_files(
+            result.append(&mut filter_files(
                 &related_files,
-                &InfixFilter::Equls(custom_current.clone()),
+                &file_spec.fixed_name_part(),
+                &InfixFilter::Equals(custom_current.clone()),
                 file_spec.get_suffix().as_deref(),
             ));
         }

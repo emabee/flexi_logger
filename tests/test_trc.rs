@@ -1,9 +1,10 @@
-#[cfg(feature = "trc")]
+#![cfg(feature = "trc")]
 mod a {
     use flexi_logger::{
         test_utils, trc::FormatConfig, writers::FileLogWriter, Age, Cleanup, Criterion, FileSpec,
         LogSpecification, Naming, WriteMode,
     };
+    use jiff::ZonedDateTime;
     use std::io::Write;
     use tracing::{debug, error, info, trace, warn};
 
@@ -41,7 +42,7 @@ mod a {
 
         eprintln!(
             "[{}] ===== behave like many editors: rename and recreate; set to warn",
-            test_utils::now_local()
+            ZonedDateTime::now(/*OK*/)
         );
         {
             let mut old_name = specfile.clone();
@@ -69,7 +70,7 @@ mod a {
 
         eprintln!(
             "[{}] ===== truncate and rewrite; set to error",
-            test_utils::now_local()
+            ZonedDateTime::now(/*OK*/)
         );
         {
             let mut file = std::fs::OpenOptions::new()

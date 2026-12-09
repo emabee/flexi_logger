@@ -1,7 +1,6 @@
 #![allow(dead_code)]
 use either::Either;
 use flate2::read::GzDecoder;
-use flexi_logger::test_utils;
 use jiff::ZonedDateTime;
 #[cfg(feature = "compress")]
 use std::ffi::OsStr;
@@ -45,21 +44,23 @@ pub fn dispatch(count: u8) -> Option<u8> {
 pub struct Stopwatch(ZonedDateTime);
 impl Default for Stopwatch {
     fn default() -> Self {
-        Stopwatch(test_utils::now_local())
+        Stopwatch(ZonedDateTime::now(/*OK*/))
     }
 }
 impl Drop for Stopwatch {
     fn drop(&mut self) {
         log::info!(
             "Task executed in {} ms.",
-            test_utils::now_local().duration_since(&self.0).as_millis()
+            ZonedDateTime::now(/*OK*/)
+                .duration_since(&self.0)
+                .as_millis()
         );
     }
 }
 
 pub fn wait_for_start_of_second() {
     loop {
-        let ms = u32::try_from(ZonedDateTime::now().subsec_nanosecond() / 1_000_000).unwrap();
+        let ms = u32::try_from(ZonedDateTime::now(/*OK*/).subsec_nanosecond() / 1_000_000).unwrap();
         if ms < 50 {
             break;
         } else {
@@ -70,7 +71,7 @@ pub fn wait_for_start_of_second() {
 
 pub fn wait_for_end_of_second() {
     loop {
-        let ms = u32::try_from(ZonedDateTime::now().subsec_nanosecond() / 1_000_000).unwrap();
+        let ms = u32::try_from(ZonedDateTime::now(/*OK*/).subsec_nanosecond() / 1_000_000).unwrap();
         if ms > 980 {
             break;
         } else {

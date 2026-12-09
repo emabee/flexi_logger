@@ -1,5 +1,5 @@
 use crate::{
-    default_format,
+    default_format, use_utc,
     writers::{FileLogWriter, FileLogWriterConfig, LogWriter},
     Cleanup, Criterion, FileSpec, FlexiLoggerError, FormatFunction, LogfileSelector, Naming,
     WriteMode,
@@ -21,7 +21,6 @@ pub struct FileLogWriterBuilder {
     o_rotation_config: Option<RotationConfig>,
     max_log_level: log::LevelFilter,
     cleanup_in_background_thread: bool,
-    use_utc: bool,
 }
 
 /// Methods for influencing the behavior of the [`FileLogWriter`].
@@ -38,7 +37,6 @@ impl FileLogWriterBuilder {
             format: default_format,
             max_log_level: log::LevelFilter::Trace,
             cleanup_in_background_thread: true,
-            use_utc: false,
         }
     }
 
@@ -145,10 +143,11 @@ impl FileLogWriterBuilder {
     }
 
     /// Enforces the use of UTC, rather than local time.
+    ///
+    /// Just a wrapper around `flexi_logger::use_utc()`.
     #[must_use]
-    pub fn use_utc(mut self) -> Self {
-        self.file_spec.use_utc = true;
-        self.use_utc = true;
+    pub fn use_utc(self) -> Self {
+        use_utc();
         self
     }
 
@@ -250,7 +249,6 @@ impl FileLogWriterBuilder {
                 write_mode: self.cfg_write_mode,
                 file_spec: self.file_spec.clone(),
                 o_create_symlink: self.cfg_o_create_symlink.clone(),
-                use_utc: self.use_utc,
             },
             self.o_rotation_config.clone(),
             cleanup_in_background_thread,

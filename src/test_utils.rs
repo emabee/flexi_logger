@@ -30,12 +30,14 @@ pub fn child_in_dir(s: &str) -> PathBuf {
     d
 }
 
-pub const TS: &str = "%Y-%m-%d_%H-%M-%S";
-
 fn folder_for_log_files(mut d: PathBuf) -> PathBuf {
     d.push("log_files");
     add_prog_name(&mut d);
-    d.push(now_local().strftime(TS).to_string());
+    d.push(
+        ZonedDateTime::now(/* Ok, as we want to use the system's timezone here */)
+            .strftime("%Y-%m-%d_%H-%M-%S")
+            .to_string(),
+    );
     d
 }
 fn add_prog_name(pb: &mut PathBuf) {
@@ -43,8 +45,4 @@ fn add_prog_name(pb: &mut PathBuf) {
     let filename = path.file_stem().unwrap(/*ok*/).to_string_lossy();
     let (progname, _) = filename.rsplit_once('-').unwrap_or((&filename, ""));
     pb.push(progname);
-}
-#[must_use]
-pub fn now_local() -> ZonedDateTime {
-    ZonedDateTime::now()
 }

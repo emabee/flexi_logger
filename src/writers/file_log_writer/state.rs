@@ -1,15 +1,20 @@
+mod filter_files;
+mod infix;
 mod list_and_cleanup;
 mod numbers;
 mod timestamps;
 
-use super::{config::FileLogWriterConfig, rotation_config::RotationConfig, InfixFilter};
+use super::{config::FileLogWriterConfig, rotation_config::RotationConfig};
 #[cfg(feature = "async")]
 use crate::threads::bind_to_core;
-pub(crate) use timestamps::timestamp_from_ts_infix;
+pub(crate) use filter_files::filter_files;
+pub(crate) use infix::{InfixFilter, InfixTimestampFormat};
+pub(crate) use timestamps::zdt_from_infix;
 
 #[cfg(feature = "async")]
 use crate::util::eprint_msg;
 use crate::{
+    use_utc::{now, to_demanded_timezone},
     util::{eprint_err, ErrorCode},
     Age, Cleanup, Criterion, FlexiLoggerError, LogfileSelector, Naming,
 };
@@ -22,7 +27,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
-use timestamps::{creation_timestamp_of_currentfile, infix_from_timestamp, latest_timestamp_file};
+use timestamps::{creation_zdt_of_currentfile, infix_from_zdt, zdt_of_file_to_use};
 
 const FILE_FLUSHER: &str = "flexi_logger-file-flusher (sync)";
 
@@ -46,9 +51,9 @@ enum NamingState {
     // Contains the timestamp of the current output file (read from its name),
     // plus the optional current infix and the format of the timestamp infix
     Timestamps {
-        current_timestamp: ZonedDateTime,
-        the_current_infix: Option<String>,
-        infix_format: InfixFormat,
+        current_zdt: ZonedDateTime,
+        o_current_infix: Option<String>,
+        infix_format: InfixTimestampFormat,
     },
 
     // contains the index to which we will rotate
@@ -63,8 +68,8 @@ impl NamingState {
             self,
             NamingState::NumbersDirect(_)
                 | NamingState::Timestamps {
-                    current_timestamp: _,
-                    the_current_infix: None,
+                    current_zdt: _,
+                    o_current_infix: None,
                     infix_format: _,
                 }
         )
@@ -73,29 +78,11 @@ impl NamingState {
     pub(crate) fn infix_filter(&self) -> InfixFilter {
         match self {
             NamingState::Timestamps {
-                current_timestamp: _,
-                the_current_infix: _,
+                current_zdt: _,
+                o_current_infix: _,
                 infix_format,
-            } => InfixFilter::Timstmps(infix_format.clone()),
-            NamingState::NumbersDirect(_) | NamingState::NumbersRCurrent(_) => InfixFilter::Numbrs,
-        }
-    }
-}
-
-#[derive(Clone, Debug)]
-pub(crate) enum InfixFormat {
-    Std,
-    Custom(String),
-}
-impl InfixFormat {
-    const STD_INFIX_FORMAT: &'static str = "r%Y-%m-%d_%H-%M-%S";
-    pub(super) fn custom(fmt: &str) -> Self {
-        Self::Custom(fmt.to_string())
-    }
-    fn format(&self) -> &str {
-        match self {
-            Self::Std => Self::STD_INFIX_FORMAT,
-            Self::Custom(fmt) => fmt,
+            } => InfixFilter::Timestamps(infix_format.clone()),
+            NamingState::NumbersDirect(_) | NamingState::NumbersRCurrent(_) => InfixFilter::Numbers,
         }
     }
 }
@@ -124,7 +111,7 @@ impl RollState {
         } else {
             0
         };
-        let created_at = get_creation_timestamp(path);
+        let created_at = get_creation_zdt(path);
 
         Ok(match criterion {
             Criterion::Age(age) => RollState::Age { age, created_at },
@@ -165,7 +152,7 @@ impl RollState {
     }
 
     fn age_rotation_necessary(age: Age, created_at: &ZonedDateTime) -> bool {
-        let now = ZonedDateTime::now();
+        let now = now();
         match age {
             Age::Day => {
                 created_at.year() != now.year()
@@ -205,7 +192,7 @@ impl RollState {
                 *current_size = 0;
             }
             RollState::Age { age: _, created_at } => {
-                *created_at = get_creation_timestamp(path);
+                *created_at = get_creation_zdt(path);
             }
             RollState::AgeOrSize {
                 age: _,
@@ -213,7 +200,7 @@ impl RollState {
                 max_size: _,
                 current_size,
             } => {
-                *created_at = get_creation_timestamp(path);
+                *created_at = get_creation_zdt(path);
                 *current_size = 0;
             }
         }
@@ -331,29 +318,32 @@ impl State {
     ) -> Result<Inner, std::io::Error> {
         let (naming_state, infix) = match rotate_config.naming {
             Naming::TimestampsDirect => {
-                let ts =
-                    latest_timestamp_file(&self.config, !self.config.append, &InfixFormat::Std);
-                let infix = infix_from_timestamp(&ts, self.config.use_utc, &InfixFormat::Std);
+                let current_zdt = zdt_of_file_to_use(
+                    &self.config,
+                    !self.config.append,
+                    &InfixTimestampFormat::Std,
+                );
+                let infix = infix_from_zdt(&current_zdt, &InfixTimestampFormat::Std);
                 (
                     NamingState::Timestamps {
-                        current_timestamp: ts,
-                        the_current_infix: None,
-                        infix_format: InfixFormat::Std,
+                        current_zdt,
+                        o_current_infix: None,
+                        infix_format: InfixTimestampFormat::Std,
                     },
                     infix,
                 )
             }
             Naming::Timestamps => (
                 NamingState::Timestamps {
-                    current_timestamp: creation_timestamp_of_currentfile(
+                    current_zdt: creation_zdt_of_currentfile(
                         &self.config,
                         CURRENT_INFIX,
                         !self.config.append,
                         None,
-                        &InfixFormat::Std,
+                        &InfixTimestampFormat::Std,
                     )?,
-                    the_current_infix: Some(CURRENT_INFIX.to_string()),
-                    infix_format: InfixFormat::Std,
+                    o_current_infix: Some(CURRENT_INFIX.to_string()),
+                    infix_format: InfixTimestampFormat::Std,
                 },
                 CURRENT_INFIX.to_string(),
             ),
@@ -364,25 +354,25 @@ impl State {
                 if let Some(current_token) = o_current_token {
                     let current_infix = current_token.to_string();
                     let naming_state = NamingState::Timestamps {
-                        current_timestamp: creation_timestamp_of_currentfile(
+                        current_zdt: creation_zdt_of_currentfile(
                             &self.config,
                             &current_infix,
                             !self.config.append,
                             None,
-                            &InfixFormat::custom(ts_fmt),
+                            &InfixTimestampFormat::custom(ts_fmt),
                         )?,
-                        the_current_infix: Some(current_infix.clone()),
-                        infix_format: InfixFormat::custom(ts_fmt),
+                        o_current_infix: Some(current_infix.clone()),
+                        infix_format: InfixTimestampFormat::custom(ts_fmt),
                     };
                     (naming_state, current_infix)
                 } else {
-                    let fmt = InfixFormat::custom(ts_fmt);
-                    let ts = latest_timestamp_file(&self.config, !self.config.append, &fmt);
-                    let infix = infix_from_timestamp(&ts, self.config.use_utc, &fmt);
+                    let fmt = InfixTimestampFormat::custom(ts_fmt);
+                    let current_zdt = zdt_of_file_to_use(&self.config, !self.config.append, &fmt);
+                    let infix = infix_from_zdt(&current_zdt, &fmt);
                     (
                         NamingState::Timestamps {
-                            current_timestamp: ts,
-                            the_current_infix: None,
+                            current_zdt,
+                            o_current_infix: None,
                             infix_format: fmt,
                         },
                         infix,
@@ -474,23 +464,23 @@ impl State {
             if force || rotation_state.roll_state.rotation_necessary() {
                 let infix = match rotation_state.naming_state {
                     NamingState::Timestamps {
-                        current_timestamp: ref mut ts,
-                        the_current_infix: ref o_current_infix,
-                        infix_format: ref fmt,
+                        ref mut current_zdt,
+                        ref o_current_infix,
+                        ref infix_format,
                     } => {
                         if let Some(current_infix) = o_current_infix {
-                            *ts = creation_timestamp_of_currentfile(
+                            *current_zdt = creation_zdt_of_currentfile(
                                 &self.config,
                                 current_infix,
                                 true,
-                                Some(ts),
-                                fmt,
+                                Some(current_zdt),
+                                infix_format,
                             )?;
                             current_infix.clone()
                         } else {
-                            *ts = ZonedDateTime::now();
+                            *current_zdt = now();
                             self.config.file_spec.collision_free_infix_for_rotated_file(
-                                &infix_from_timestamp(ts, self.config.use_utc, fmt),
+                                &infix_from_zdt(current_zdt, infix_format),
                             )
                         }
                     }
@@ -680,28 +670,29 @@ fn open_log_file(
     Ok((w, path))
 }
 
-fn get_creation_timestamp(path: &Path) -> ZonedDateTime {
+fn get_creation_zdt(path: &Path) -> ZonedDateTime {
     // On windows, we know that try_get_creation_date() returns a result, but it is wrong.
     if cfg!(target_os = "windows") {
-        get_current_timestamp()
+        now()
     } else {
         // On all others of the many platforms, we give the real creation date a try,
         // and fall back if it is not available.
-        try_get_creation_timestamp(path)
-            .or_else(|_| try_get_modification_timestamp(path))
-            .unwrap_or_else(|_| get_current_timestamp())
+        try_get_creation_zdt(path)
+            .or_else(|_| try_get_modification_zdt(path))
+            .unwrap_or_else(|_| now())
     }
 }
-fn try_get_creation_timestamp(path: &Path) -> Result<ZonedDateTime, std::io::Error> {
-    ZonedDateTime::try_from(std::fs::metadata(path)?.created()?).map_err(std::io::Error::other)
+fn try_get_creation_zdt(path: &Path) -> Result<ZonedDateTime, std::io::Error> {
+    ZonedDateTime::try_from(std::fs::metadata(path)?.created()?)
+        .map_err(std::io::Error::other)
+        .map(to_demanded_timezone)
 }
-fn try_get_modification_timestamp(path: &Path) -> Result<ZonedDateTime, std::io::Error> {
+fn try_get_modification_zdt(path: &Path) -> Result<ZonedDateTime, std::io::Error> {
     let md = std::fs::metadata(path)?;
     let d = md.created().or_else(|_| md.modified())?;
-    ZonedDateTime::try_from(d).map_err(std::io::Error::other)
-}
-fn get_current_timestamp() -> ZonedDateTime {
-    ZonedDateTime::now()
+    ZonedDateTime::try_from(d)
+        .map_err(std::io::Error::other)
+        .map(to_demanded_timezone)
 }
 
 #[cfg(feature = "async")]

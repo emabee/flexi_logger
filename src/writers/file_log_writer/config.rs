@@ -10,7 +10,6 @@ pub struct FileLogWriterConfig {
     pub(crate) file_spec: FileSpec,
     pub(crate) o_create_symlink: Option<PathBuf>,
     pub(crate) line_ending: &'static [u8],
-    pub(crate) use_utc: bool,
 }
 
 impl FileLogWriterConfig {
@@ -40,8 +39,9 @@ impl FileLogWriterConfig {
 
     /// Returns `true` if UTC is enforced.
     #[must_use]
+    #[deprecated = "use use_utc::utc_demanded() instead"]
     pub fn use_utc(&self) -> bool {
-        self.use_utc
+        crate::use_utc::utc_demanded()
     }
 
     /// Returns `true` if existing files are appended on program start.

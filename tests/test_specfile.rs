@@ -1,6 +1,7 @@
 #[cfg(feature = "specfile_without_notification")]
 mod a {
     use flexi_logger::{detailed_format, test_utils, FileSpec, Logger};
+    use jiff::ZonedDateTime;
     use log::*;
     use std::io::Write;
 
@@ -35,7 +36,7 @@ mod a {
 
         eprintln!(
             "[{}] ===== behave like many editors: rename and recreate; set to warn",
-            test_utils::now_local()
+            ZonedDateTime::now(/*OK*/)
         );
         {
             let mut old_name = specfile.clone();
@@ -65,7 +66,7 @@ mod a {
 
         eprintln!(
             "[{}] ===== truncate and rewrite; set to error",
-            test_utils::now_local()
+            ZonedDateTime::now(/*OK*/)
         );
         {
             let mut file = std::fs::OpenOptions::new()

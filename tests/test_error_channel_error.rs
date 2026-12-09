@@ -1,4 +1,5 @@
 use flexi_logger::test_utils;
+use jiff::ZonedDateTime;
 use std::{
     env,
     fs::{create_dir_all, OpenOptions},
@@ -103,7 +104,7 @@ fn controller() {
     let progpath = env::args().next().unwrap();
     create_dir_all(crashdump_file(0).parent().unwrap()).unwrap();
 
-    println!("Starting at {}", jiff::ZonedDateTime::now());
+    println!("Starting at {}", ZonedDateTime::now(/*OK*/));
 
     for mode in [
         Mode::NormalNoPanic,
@@ -111,7 +112,7 @@ fn controller() {
         Mode::NormalPanic,
         Mode::DuplPanic,
     ] {
-        println!("Testing mode {mode:?} at {}", jiff::ZonedDateTime::now());
+        println!("Testing mode {mode:?} at {}", ZonedDateTime::now(/*OK*/));
         let mut parent = Command::new(progpath.clone())
             .env(TEST_CONTROL, Ctrl::Parent(mode).to_string())
             .stdout(Stdio::null())

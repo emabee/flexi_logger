@@ -1,5 +1,5 @@
-use jiff::{fmt::strtime::Display, tz::TimeZone, ZonedDateTime};
-use std::sync::{Mutex, OnceLock};
+use crate::use_utc::now;
+use jiff::{fmt::strtime::Display, ZonedDateTime};
 
 const FMT_RFC3339: &str = "%Y-%m-%dT%H:%M:%S%.3f%:z";
 
@@ -16,33 +16,29 @@ impl<'a> DeferredNow {
         Self(None)
     }
 
-    #[cfg(test)]
-    #[must_use]
-    fn new_from_datetime(dt: ZonedDateTime) -> Self {
-        Self(Some(dt))
-    }
-
-    /// Retrieve the timestamp for local time zone.
+    /// Retrieve the timestamp.
+    ///
+    /// Note that the result will use timezone UTC
+    /// if and only if `Logger::use_utc()` (or `use_utc()` directly)
+    /// was called at least once beforehand.
+    /// Otherwise the system's timezone is used.
     ///
     /// Requires mutability because the first caller will generate the timestamp.
     pub fn now(&'a mut self) -> &'a ZonedDateTime {
-        self.0.get_or_insert_with(ZonedDateTime::now)
+        self.0.get_or_insert_with(now)
     }
 
     /// Retrieve the UTC timestamp.
     ///
     /// Requires mutability because the first caller will generate the timestamp.
+    #[deprecated = "method will be removed with an upcoming version"]
     pub fn now_utc_owned(&mut self) -> ZonedDateTime {
-        self.now().with_time_zone(TimeZone::UTC)
+        self.now().with_time_zone(jiff::tz::TimeZone::UTC)
     }
 
     /// Produces a preformatted object suitable for printing.
     pub fn format<'b>(&mut self, fmt: &'b str) -> Display<'b> {
-        if use_utc() {
-            self.now_utc_owned().strftime(fmt)
-        } else {
-            self.now().strftime(fmt)
-        }
+        self.now().strftime(fmt)
     }
 
     /// Prints itself in a format compliant with RFC 3339.
@@ -61,15 +57,11 @@ impl<'a> DeferredNow {
     // mm, ss= "00" ... "59"
     #[cfg(feature = "syslog_writer")]
     pub(crate) fn format_rfc3164(&mut self) -> String {
-        let dt = if use_utc() {
-            self.now_utc_owned().datetime()
-        } else {
-            self.now().datetime()
-        };
+        let zdt = self.now();
 
         format!(
             "{mmm} {dd:>2} {hh:02}:{mm:02}:{ss:02}",
-            mmm = match dt.month() {
+            mmm = match zdt.month() {
                 1 => "Jan",
                 2 => "Feb",
                 3 => "Mar",
@@ -84,63 +76,37 @@ impl<'a> DeferredNow {
                 12 => "Dec",
                 _ => unreachable!(),
             },
-            dd = dt.day(),
-            hh = dt.hour(),
-            mm = dt.minute(),
-            ss = dt.second()
+            dd = zdt.day(),
+            hh = zdt.hour(),
+            mm = zdt.minute(),
+            ss = zdt.second()
         )
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    fn new_from_zoned_date_time(zdt: ZonedDateTime) -> Self {
+        Self(Some(zdt))
     }
 
     /// Enforce the use of UTC rather than local time.
     ///
-    /// By default, `flexi_logger` uses or tries to use local time.
-    /// By calling early in your program either `Logger::use_utc()` or directly this method,
-    /// you can override this to always use UTC.
+    /// Just calls `flexi_logger::use_utc`.
     ///
     /// # Panics
     ///
-    /// Panics if called too late, i.e., if [`DeferredNow::now`] was already called before on
+    /// Panics if called too late, i.e., if [`DeferredNow::now`](crate::DeferredNow::now) was already called before on
     /// any instance of `DeferredNow`.
+    #[deprecated(note = "Call flexi_logger::use_utc() directly")]
     pub fn force_utc() {
-        let mut cfg_force_utc = cfg_force_utc().lock().unwrap();
-        match *cfg_force_utc {
-            Some(false) => {
-                panic!("offset is already initialized not to enforce UTC");
-            }
-            Some(true) => {
-                // is already set, nothing to do
-            }
-            None => *cfg_force_utc = Some(true),
-        }
+        crate::use_utc();
     }
-}
-
-fn cfg_force_utc() -> &'static Mutex<Option<bool>> {
-    static CFG_FORCE_UTC: OnceLock<Mutex<Option<bool>>> = OnceLock::new();
-    CFG_FORCE_UTC.get_or_init(|| Mutex::new(None))
-}
-
-fn use_utc() -> bool {
-    let mut cfg_force_utc = cfg_force_utc().lock().unwrap();
-    if let Some(true) = *cfg_force_utc {
-        true
-    } else {
-        if cfg_force_utc.is_none() {
-            *cfg_force_utc = Some(false);
-        }
-        false
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn set_force_utc(b: bool) {
-    let mut cfg_force_utc = cfg_force_utc().lock().unwrap();
-    *cfg_force_utc = Some(b);
 }
 
 #[cfg(test)]
 mod test {
     use super::{DeferredNow, FMT_RFC3339};
+    use crate::use_utc::reset_use_utc_in_tests;
     use jiff::{civil, tz, ZonedDateTime};
 
     #[test]
@@ -155,31 +121,32 @@ mod test {
         println!("Now: {}", again.strftime("%Y-%m-%d %H:%M:%S%.6f %:z"));
     }
 
-    fn utc_and_offset_timestamps() -> (ZonedDateTime, ZonedDateTime) {
+    fn utc_and_offset_datetimes() -> (ZonedDateTime, ZonedDateTime) {
         let dt = civil::date(2021, 4, 29).at(13, 14, 15, 678_000_000);
         (
             dt.to_zoned_datetime(tz::TimeZone::UTC).unwrap(),
             dt.to_zoned_datetime(tz::offset(1).to_time_zone()).unwrap(),
         )
     }
+
     fn get_deferred_nows() -> (DeferredNow, DeferredNow) {
-        let (ts_utc, ts_plus1) = utc_and_offset_timestamps();
+        let (ts_utc, ts_plus1) = utc_and_offset_datetimes();
         (
-            DeferredNow::new_from_datetime(ts_utc.with_time_zone(tz::TimeZone::system())),
-            DeferredNow::new_from_datetime(ts_plus1.with_time_zone(tz::TimeZone::system())),
+            DeferredNow::new_from_zoned_date_time(ts_utc),
+            DeferredNow::new_from_zoned_date_time(ts_plus1),
         )
     }
 
     #[test]
     fn test_rfc3339() {
-        let (ts_utc, ts_plus1) = utc_and_offset_timestamps();
+        let (zdt_utc, zdt_plus1) = utc_and_offset_datetimes();
 
         assert_eq!(
-            ts_utc.strftime(FMT_RFC3339).to_string(),
+            zdt_utc.strftime(FMT_RFC3339).to_string(),
             "2021-04-29T13:14:15.678+00:00",
         );
         assert_eq!(
-            ts_plus1.strftime(FMT_RFC3339).to_string(),
+            zdt_plus1.strftime(FMT_RFC3339).to_string(),
             "2021-04-29T13:14:15.678+01:00",
         );
     }
@@ -189,25 +156,25 @@ mod test {
         #[cfg(feature = "syslog_writer")]
         {
             log::info!("test rfc3164");
-            super::set_force_utc(true);
+            reset_use_utc_in_tests(true);
             let (mut dn1, mut dn2) = get_deferred_nows();
             assert_eq!("Apr 29 13:14:15", &dn1.format_rfc3164());
-            assert_eq!("Apr 29 12:14:15", &dn2.format_rfc3164());
+            assert_eq!("Apr 29 13:14:15", &dn2.format_rfc3164());
         }
 
         log::info!("test rfc3339");
         {
             // with local timestamps, offsets ≠ 0 are printed (except in Greenwich time zone):
-            super::set_force_utc(false);
+            reset_use_utc_in_tests(false);
             let (mut dn1, mut dn2) = get_deferred_nows();
             log::info!("2021-04-29T15:14:15.678+02:00, {}", dn1.format_rfc3339());
             log::info!("2021-04-29T14:14:15.678+02:00, {}", dn2.format_rfc3339());
 
             // with utc, the timestamps are normalized to offset 0
-            super::set_force_utc(true);
+            reset_use_utc_in_tests(true);
             let (mut dn1, mut dn2) = get_deferred_nows();
             assert_eq!("2021-04-29T13:14:15.678+00:00", dn1.format_rfc3339());
-            assert_eq!("2021-04-29T12:14:15.678+00:00", dn2.format_rfc3339());
+            assert_eq!("2021-04-29T13:14:15.678+01:00", dn2.format_rfc3339());
         }
     }
 }

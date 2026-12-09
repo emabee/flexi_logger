@@ -45,6 +45,14 @@ fn run_script(s: &str) {
 }
 
 fn main() {
+    let mut run_tests = true;
+
+    for arg in std::env::args() {
+        if &arg == "--no-test" {
+            run_tests = false;
+        }
+    }
+
     println!("Qualify flexi_logger");
     run_command!("date");
 
@@ -68,40 +76,44 @@ fn main() {
     run_command!("cargo clippy --all-features -- -D warnings");
     run_command!("cargo +nightly clippy --all-targets --all-features -- -D warnings");
 
-    // Run tests in important variants
-    run_command!("cargo +1.91.0 test --all-features");
-    run_command!("cargo test --release --all-features");
-    run_command!("cargo test --no-default-features");
-    run_command!("cargo test --release");
-    run_command!("cargo test --release --features specfile_without_notification");
-
     // doc
-    run_command!("cargo +nightly test --all-features --doc");
     run_command!("cargo +nightly doc --all-features --no-deps --open");
 
+    if run_tests {
+        run_command!("cargo +nightly test --all-features --doc");
+
+        // Run tests in important variants
+        run_command!("cargo +1.91.0 test --all-features");
+        run_command!("cargo test --release --all-features");
+        run_command!("cargo test --no-default-features");
+        run_command!("cargo test --release");
+        run_command!("cargo test --release --features specfile_without_notification");
+    }
     // check version consistency
     run_command!("cargo run --example version_numbers");
 
     // error out on semver violations
     run_command!("cargo semver-checks");
 
-    // check git status
-    let mut cmd = command!("git status -s");
-    let child = cmd.stdout(std::process::Stdio::piped()).spawn().unwrap();
-    let output = child.wait_with_output().unwrap();
-    if output.stdout.len() > 0 {
-        print!("> {}", yansi::Paint::red("there are unsubmitted files"));
-        std::process::exit(-1);
-    }
-    // say goodbye
-    println!(
-        "\n\
-    > all done :-)  Looks like you're ready to\n\
-    - \"git push\"\n\
-    - check if the github actions were successful, and then\n\
-    - \"cargo publish\""
-    );
+    if run_tests {
+        // check git status
+        let mut cmd = command!("git status -s");
+        let child = cmd.stdout(std::process::Stdio::piped()).spawn().unwrap();
+        let output = child.wait_with_output().unwrap();
+        if output.stdout.len() > 0 {
+            print!("> {}", yansi::Paint::red("there are unsubmitted files"));
+            std::process::exit(-1);
+        }
+        // say goodbye
+        println!(
+            "\n\
+        > all done :-)  Looks like you're ready to\n\
+        - \"git push\"\n\
+        - check if the github actions were successful, and then\n\
+        - \"cargo publish\""
+        );
 
-    // cleanup
-    run_script("cleanup");
+        // cleanup
+        run_script("cleanup");
+    }
 }

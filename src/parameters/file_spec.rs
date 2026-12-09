@@ -1,4 +1,7 @@
-use crate::{writers::file_log_writer::InfixFilter, DeferredNow, FlexiLoggerError};
+use crate::{
+    writers::file_log_writer::{filter_files, InfixFilter},
+    DeferredNow, FlexiLoggerError,
+};
 use std::{
     ffi::OsString,
     ops::Add,
@@ -50,7 +53,6 @@ pub struct FileSpec {
     pub(crate) o_discriminant: Option<String>,
     timestamp_cfg: TimestampCfg,
     o_suffix: Option<String>,
-    pub(crate) use_utc: bool,
 }
 impl Default for FileSpec {
     /// Describes a file in the current folder,
@@ -63,7 +65,6 @@ impl Default for FileSpec {
             o_discriminant: None,
             timestamp_cfg: TimestampCfg::Default,
             o_suffix: Some(String::from("log")),
-            use_utc: false,
         }
     }
 }
@@ -151,7 +152,6 @@ impl FileSpec {
                             o_discriminant: None,
                             o_suffix: input.extension().map(|s| s.to_string_lossy().to_string()),
                             timestamp_cfg: TimestampCfg::No,
-                            use_utc: false,
                         };
                         Ok(filespec)
                     }
@@ -300,7 +300,7 @@ impl FileSpec {
             append_underscore_if_not_empty(&mut fixed_name_part);
             fixed_name_part.push_str(discriminant);
         }
-        if let Some(timestamp) = &self.timestamp_cfg.get_timestamp() {
+        if let Some(timestamp) = &self.get_ts_string() {
             append_underscore_if_not_empty(&mut fixed_name_part);
             fixed_name_part.push_str(timestamp);
         }
@@ -331,11 +331,11 @@ impl FileSpec {
     // handles collisions by appending ".restart-<number>" to the infix, if necessary
     pub(crate) fn collision_free_infix_for_rotated_file(&self, infix: &str) -> String {
         let uncompressed_files = self.list_of_files(
-            &InfixFilter::Equls(infix.to_string()),
+            &InfixFilter::Equals(infix.to_string()),
             self.o_suffix.as_deref(),
         );
         let compressed_files =
-            self.list_of_files(&InfixFilter::Equls(infix.to_string()), Some("gz"));
+            self.list_of_files(&InfixFilter::Equals(infix.to_string()), Some("gz"));
 
         let mut restart_siblings = uncompressed_files
             .into_iter()
@@ -398,7 +398,12 @@ impl FileSpec {
         infix_filter: &InfixFilter,
         o_suffix: Option<&str>,
     ) -> Vec<PathBuf> {
-        self.filter_files(&self.read_dir_related_files(), infix_filter, o_suffix)
+        filter_files(
+            &self.read_dir_related_files(),
+            &self.fixed_name_part(),
+            infix_filter,
+            o_suffix,
+        )
     }
 
     // returns an ordered list of all files in the right directory that start with the fixed_name_part
@@ -423,48 +428,15 @@ impl FileSpec {
         log_files
     }
 
-    pub(crate) fn filter_files(
-        &self,
-        files: &[PathBuf],
-        infix_filter: &InfixFilter,
-        o_suffix: Option<&str>,
-    ) -> Vec<PathBuf> {
-        let fixed_name_part = self.fixed_name_part();
-        files
-            .iter()
-            .filter(|path| {
-                // if suffix is specified, it must match
-                if let Some(suffix) = o_suffix {
-                    path.extension().is_some_and(|ext| {
-                        let s = ext.to_string_lossy();
-                        s == suffix
-                    })
-                } else {
-                    true
-                }
-            })
-            .filter(|path| {
-                // infix filter must pass
-                let stem = path.file_stem().unwrap(/* CANNOT FAIL*/).to_string_lossy();
-                let infix_start = if fixed_name_part.is_empty() {
-                    0
-                } else {
-                    fixed_name_part.len() + 1 // underscore at the end
-                };
-                if stem.len() <= infix_start {
-                    return false;
-                }
-                let maybe_infix = &stem[infix_start..];
-                let end = maybe_infix.find('.').unwrap_or(maybe_infix.len());
-                infix_filter.filter_infix(&maybe_infix[..end])
-            })
-            .map(PathBuf::clone)
-            .collect::<Vec<PathBuf>>()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn get_timestamp(&self) -> Option<String> {
-        self.timestamp_cfg.get_timestamp()
+    fn get_ts_string(&self) -> Option<String> {
+        match self.timestamp_cfg {
+            TimestampCfg::Default | TimestampCfg::Yes => Some(
+                DeferredNow::new()
+                    .format(TS_USCORE_DASHES_USCORE_DASHES)
+                    .to_string(),
+            ),
+            TimestampCfg::No => None,
+        }
     }
 }
 
@@ -482,22 +454,10 @@ enum TimestampCfg {
     Yes,
     No,
 }
-impl TimestampCfg {
-    fn get_timestamp(&self) -> Option<String> {
-        match self {
-            Self::Default | Self::Yes => Some(
-                DeferredNow::new()
-                    .format(TS_USCORE_DASHES_USCORE_DASHES)
-                    .to_string(),
-            ),
-            Self::No => None,
-        }
-    }
-}
 
 #[cfg(test)]
 mod test {
-    use super::{FileSpec, TimestampCfg};
+    use super::FileSpec;
     use crate::writers::file_log_writer::InfixFilter;
     use std::{
         fs::File,
@@ -505,9 +465,9 @@ mod test {
     };
 
     #[test]
-    fn test_timstamp_cfg() {
-        let ts = TimestampCfg::Yes;
-        let s = ts.get_timestamp().unwrap(/* OK */);
+    fn test_timestamp_cfg() {
+        let file_spec = FileSpec::default().use_timestamp(true);
+        let s = file_spec.get_ts_string().unwrap(/* OK */);
         let bytes = s.into_bytes();
         assert_eq!(bytes[4], b'-');
         assert_eq!(bytes[7], b'-');
@@ -763,7 +723,7 @@ mod test {
 
         let mut fn1 = String::new();
         fn1.push_str("Base_Discr_");
-        fn1.push_str(&filespec.get_timestamp().unwrap());
+        fn1.push_str(&filespec.get_ts_string().unwrap());
         fn1.push_str("_Infix");
         fn1.push_str(".log");
         assert_eq!(
@@ -785,7 +745,7 @@ mod test {
         }
 
         println!("\nRelevant subset:");
-        for pb in filespec.list_of_files(&InfixFilter::StartsWth("Infix".to_string()), Some("log"))
+        for pb in filespec.list_of_files(&InfixFilter::StartsWith("Infix".to_string()), Some("log"))
         {
             println!("  {}", pb.display());
         }
@@ -794,7 +754,7 @@ mod test {
     fn build_filename(file_spec: &FileSpec, infix: &str) -> String {
         let mut fn1 = String::new();
         fn1.push_str("Base_Discr_");
-        fn1.push_str(&file_spec.get_timestamp().unwrap());
+        fn1.push_str(&file_spec.get_ts_string().unwrap());
         fn1.push('_');
         fn1.push_str(infix);
         fn1.push_str(".log");
